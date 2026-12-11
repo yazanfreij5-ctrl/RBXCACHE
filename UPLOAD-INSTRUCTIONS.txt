@@ -1,23 +1,19 @@
-RBXCACHE v0.2.0 UPDATE
+RBXCACHE 2.0.0 UPDATE
 
-Upload these five project files to the ROOT of your existing GitHub repository, replacing files with the same names:
-- MainWindow.xaml.cs
-- MainWindow.xaml
-- RBXCache.csproj
-- README.md
-- rbxcache.ico
+1. Download and extract RBXCACHE-2.0.0-GitHub-Update.zip.
+2. Open your existing GitHub repository on the main branch.
+3. Choose Add file > Upload files.
+4. Upload/replace these files from the extracted folder:
+   - MainWindow.xaml
+   - MainWindow.xaml.cs
+   - RBXCache.csproj
+   - README.md
+   - rbxcache.ico
+   - Models.cs (included unchanged; upload if GitHub asks)
+5. Commit directly to main.
+6. Open Actions and wait for Build RBXCACHE for Windows to finish with a green check.
+7. Open the successful run, download RBXCACHE-Windows-x64, extract it, and run RBXCache.exe.
 
-Do not upload this ZIP itself. Do not delete App.xaml, App.xaml.cs, Models.cs, LICENSE, or the existing .github/workflows/build-windows.yml.
+Keep your current working build until the new build has been tested.
 
-On GitHub: Code > Add file > Upload files. Select the five files above, drop them into the upload page, and Commit changes directly to main. The existing workflow will automatically run and create a new Windows artifact.
-
-After the build succeeds: download the new artifact RBXCACHE-Windows-x64, extract it, and run RBXCache.exe.
-
-Roblox integration included in this update:
-- Detect standard Roblox Player install under %LOCALAPPDATA%\Roblox\Versions.
-- Write only the FastFlags in Roblox's published allowlist to ClientAppSettings.json.
-- Back up an existing ClientAppSettings.json before changing it.
-- Requires Roblox Player to be closed when applying.
-- Organize full texture/sky folders locally and show a thumbnail preview where possible.
-
-It intentionally does not replace Roblox Player files or inject custom textures/skies into live games. Roblox's third-party program policy prohibits those modifications. The asset libraries are intended for your own Roblox Studio creator workflows.
+NOTE: This update has not been compiled in this environment. GitHub Actions is expected to compile it. If Actions fails, send the build log before replacing your working app.

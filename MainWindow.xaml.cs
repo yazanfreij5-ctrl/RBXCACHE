@@ -1,387 +1,294 @@
 using Microsoft.Win32;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
-using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace RBXCache;
 
+public sealed class CacheEntry
+{
+    public string Path { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Type { get; set; } = "other";
+    public string Category { get; set; } = "Roblox cache";
+    public long Size { get; set; }
+    public string SizeText => FormatSize(Size);
+    public string HitsText => "—"; // Roblox does not expose cache hit counts in these files.
+    public DateTime LastUsed { get; set; }
+    public string LastUsedText => LastUsed == DateTime.MinValue ? "—" : LastUsed.ToString("yyyy-MM-dd HH:mm:ss");
+    public string Id { get; set; } = "";
+    public static string FormatSize(long n) => n >= 1024L*1024 ? (n/1024d/1024d).ToString("0.0")+" MB" : n >= 1024 ? (n/1024d).ToString("0.0")+" KB" : n+" B";
+}
+
+public sealed class ConfigProfile
+{
+    public string Name { get; set; } = "";
+    public string FilePath { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+    public string Json { get; set; } = "{}";
+    public DateTime ImportedAt { get; set; } = DateTime.Now;
+}
+
 public partial class MainWindow : Window
 {
-    private readonly string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RBXCache");
-    private string FlagsPath => Path.Combine(root, "flags.json");
-    private readonly List<FlagItem> flags = new();
-
-    // Roblox's published local Player FastFlag allowlist. Roblox can change this list;
-    // users should verify against the official Developer Forum announcement.
-    private static readonly HashSet<string> AllowedPlayerFlags = new(StringComparer.Ordinal)
+    private readonly string appRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RBXCache");
+    private readonly string robloxRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox");
+    private readonly ObservableCollection<CacheEntry> entries = new();
+    private readonly ObservableCollection<ConfigProfile> configs = new();
+    private readonly List<FileSystemWatcher> watchers = new();
+    private readonly ObservableCollection<string> liveEvents = new();
+    private bool watchEnabled = true;
+    private string activeChip = "All";
+    private readonly string[] categories = { "All", "Live", "Images", "Textures", "Meshes", "Models", "Sounds", "Fonts", "Video", "Text", "Other" };
+    private static readonly HashSet<string> allowedFlags = new(StringComparer.Ordinal)
     {
-        "DFIntCSGLevelOfDetailSwitchingDistance",
-        "DFIntCSGLevelOfDetailSwitchingDistanceL12",
-        "DFIntCSGLevelOfDetailSwitchingDistanceL23",
-        "DFIntCSGLevelOfDetailSwitchingDistanceL34",
-        "FFlagHandleAltEnterFullscreenManually",
-        "DFFlagTextureQualityOverrideEnabled",
-        "DFIntTextureQualityOverride",
-        "FIntDebugForceMSAASamples",
-        "DFFlagDisableDPIScale",
-        "FFlagDebugGraphicsPreferD3D11",
-        "FFlagDebugSkyGray",
-        "DFFlagDebugPauseVoxelizer",
-        "DFIntDebugFRMQualityLevelOverride",
-        "FIntFRMMaxGrassDistance",
-        "FIntFRMMinGrassDistance",
-        "FFlagDebugGraphicsPreferVulkan",
-        "FFlagDebugGraphicsPreferOpenGL",
-        "FIntGrassMovementReducedMotionFactor"
+        "DFIntCSGLevelOfDetailSwitchingDistance","DFIntCSGLevelOfDetailSwitchingDistanceL12","DFIntCSGLevelOfDetailSwitchingDistanceL23","DFIntCSGLevelOfDetailSwitchingDistanceL34",
+        "FFlagHandleAltEnterFullscreenManually","DFFlagTextureQualityOverrideEnabled","DFIntTextureQualityOverride","FIntDebugForceMSAASamples","DFFlagDisableDPIScale",
+        "FFlagDebugGraphicsPreferD3D11","FFlagDebugSkyGray","DFFlagDebugPauseVoxelizer","DFIntDebugFRMQualityLevelOverride","FIntFRMMaxGrassDistance","FIntFRMMinGrassDistance",
+        "FFlagDebugGraphicsPreferVulkan","FFlagDebugGraphicsPreferOpenGL","FIntGrassMovementReducedMotionFactor"
     };
 
     public MainWindow()
     {
         InitializeComponent();
-        Directory.CreateDirectory(root);
-        Directory.CreateDirectory(Path.Combine(root, "TexturePacks"));
-        Directory.CreateDirectory(Path.Combine(root, "CustomSkies"));
-        LoadFlags();
-        ShowOverview();
+        Directory.CreateDirectory(appRoot);
+        Directory.CreateDirectory(Path.Combine(appRoot,"Configs"));
+        Directory.CreateDirectory(Path.Combine(appRoot,"TexturePacks"));
+        Directory.CreateDirectory(Path.Combine(appRoot,"CustomSkies"));
+        CacheGrid.ItemsSource = entries;
+        BuildCategoryChips();
+        LoadConfigProfiles();
+        UpdateRobloxStatus();
+        Loaded += (_, _) => { ScanCache(); StartWatchers(); };
+        Closing += (_, _) => { foreach (var w in watchers) { try { w.Dispose(); } catch { } } };
+        PreviewBorder.Visibility = Visibility.Collapsed;
     }
 
-    private void SetPage(string title, string subtitle)
+    private void BuildCategoryChips()
     {
-        PageTitle.Text = title;
-        PageSubtitle.Text = subtitle;
-        PageContent.Children.Clear();
+        CategoryChips.Children.Clear();
+        foreach (var category in categories)
+        {
+            var count = category == "All" ? entries.Count : entries.Count(e => MatchesCategory(e, category));
+            var b = new Button { Content = $"●  {category}  {count}", Padding = new Thickness(10,5,10,5), Margin = new Thickness(2,0,7,0), Background = category == activeChip ? System.Windows.Media.Brushes.DarkSlateBlue : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(22,15,32)), BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(75,53,101)) };
+            b.Click += (_, _) => { activeChip = category; ApplyFilters(); BuildCategoryChips(); };
+            CategoryChips.Children.Add(b);
+        }
     }
-    private TextBlock Heading(string text) => new() { Text = text, FontSize = 17, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 10) };
-    private TextBlock Muted(string text) => new() { Text = text, Foreground = (Brush)FindResource("MutedBrush"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 8) };
-    private Border Card(UIElement child) => new()
+
+    private static bool MatchesCategory(CacheEntry e, string category) => category switch
     {
-        Background = (Brush)FindResource("PanelBrush"),
-        BorderBrush = new SolidColorBrush(Color.FromRgb(55, 43, 70)),
-        BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
-        Padding = new Thickness(17), Margin = new Thickness(0, 0, 0, 12), Child = child
+        "All" => true, "Live" => e.LastUsed >= DateTime.Now.AddMinutes(-15), "Images" => e.Type == "png" || e.Type == "jpg" || e.Type == "jpeg" || e.Type == "webp" || e.Type == "bmp" || e.Type == "gif",
+        "Textures" => e.Type is "png" or "jpg" or "jpeg" or "webp" or "dds" or "ktx" or "ktx2" or "astc" or "tga",
+        "Meshes" => e.Type is "mesh" or "obj" or "fbx", "Models" => e.Type is "rbxm" or "rbxmx", "Sounds" => e.Type is "ogg" or "mp3" or "wav" or "flac", "Fonts" => e.Type is "ttf" or "otf" or "woff" or "woff2", "Video" => e.Type is "webm" or "mp4" or "mov", "Text" => e.Type is "txt" or "json" or "xml" or "lua", _ => !new[] {"png","jpg","jpeg","webp","bmp","gif","dds","ktx","ktx2","astc","tga","mesh","obj","fbx","rbxm","rbxmx","ogg","mp3","wav","flac","ttf","otf","woff","woff2","webm","mp4","mov","txt","json","xml","lua"}.Contains(e.Type)
     };
-    private Button Btn(string text, RoutedEventHandler click)
+
+    private static string Classify(string ext)
     {
-        var b = new Button { Content = text, HorizontalAlignment = HorizontalAlignment.Left };
-        b.Click += click;
-        return b;
+        ext = ext.TrimStart('.').ToLowerInvariant();
+        return string.IsNullOrWhiteSpace(ext) ? "file" : ext;
     }
 
-    private string? FindRobloxVersionFolder()
+    private IEnumerable<string> CacheRoots()
     {
-        var versions = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox", "Versions");
-        if (!Directory.Exists(versions)) return null;
-        return Directory.GetDirectories(versions)
-            .Where(d => File.Exists(Path.Combine(d, "RobloxPlayerBeta.exe")))
-            .OrderByDescending(Directory.GetLastWriteTimeUtc)
-            .FirstOrDefault();
-    }
-
-    private void ShowOverview()
-    {
-        SetPage("Overview", "Your local Roblox customization workspace");
-        var stack = new StackPanel();
-        stack.Children.Add(new TextBlock { Text = "Welcome to RBXCACHE", FontSize = 23, FontWeight = FontWeights.Bold, Foreground = (Brush)FindResource("PurpleLightBrush") });
-        stack.Children.Add(Muted("Manage supported local settings and keep your own asset libraries organized."));
-        var version = FindRobloxVersionFolder();
-        stack.Children.Add(Card(new StackPanel { Children = {
-            new TextBlock { Text = "ROBLOX PLAYER", Foreground = (Brush)FindResource("PurpleLightBrush"), FontWeight = FontWeights.Bold },
-            new TextBlock { Text = version == null ? "Not detected" : "Official Player detected", FontSize = 20, Margin = new Thickness(0,8,0,0) },
-            Muted(version ?? "Install or update Roblox from the official source, then reopen RBXCACHE.")
-        }}));
-        var grid = new UniformGrid { Columns = 2, Margin = new Thickness(0, 4, 0, 0) };
-        grid.Children.Add(Card(new StackPanel { Children = { new TextBlock { Text = "FFLAGS", Foreground = (Brush)FindResource("PurpleLightBrush"), FontWeight = FontWeights.Bold }, new TextBlock { Text = $"{flags.Count} saved flags", FontSize = 20, Margin = new Thickness(0,8,0,0) }, Muted($"{flags.Count(f => f.Enabled && AllowedPlayerFlags.Contains(f.Name))} enabled and allowlisted") } }));
-        var packCount = Directory.GetDirectories(Path.Combine(root, "TexturePacks")).Length + Directory.GetDirectories(Path.Combine(root, "CustomSkies")).Length;
-        grid.Children.Add(Card(new StackPanel { Children = { new TextBlock { Text = "PACK LIBRARY", Foreground = (Brush)FindResource("PurpleLightBrush"), FontWeight = FontWeights.Bold }, new TextBlock { Text = $"{packCount} imported packs", FontSize = 20, Margin = new Thickness(0,8,0,0) }, Muted("Local library and preview") } }));
-        stack.Children.Add(grid);
-        stack.Children.Add(Card(new StackPanel { Children = { Heading("Important compatibility note"), Muted("Roblox Player only honors FastFlags on its current official allowlist. RBXCACHE writes only those listed flags. Texture and sky packs are managed as local creator assets; this app does not replace Roblox Player files or inject custom visuals into live games.") } }));
-        PageContent.Children.Add(stack);
-    }
-
-    private void LoadFlags()
-    {
-        try
+        if (!Directory.Exists(robloxRoot)) yield break;
+        var names = new[] { "Downloads", "LocalStorage", "http", "Cache", "content", "logs" };
+        foreach (var name in names)
         {
-            if (!File.Exists(FlagsPath)) return;
-            var loaded = JsonSerializer.Deserialize<List<FlagItem>>(File.ReadAllText(FlagsPath));
-            flags.Clear();
-            foreach (var f in loaded ?? new()) flags.Add(f);
+            var p = Path.Combine(robloxRoot, name);
+            if (Directory.Exists(p)) yield return p;
         }
-        catch (Exception ex) { StatusText.Text = "Could not read flags.json: " + ex.Message; }
-    }
-    private void SaveFlags()
-    {
-        Directory.CreateDirectory(root);
-        File.WriteAllText(FlagsPath, JsonSerializer.Serialize(flags, new JsonSerializerOptions { WriteIndented = true }));
-        StatusText.Text = $"Saved {flags.Count} flags locally";
+        // Roblox installations may put cache folders below version folders; scan only common cache-like subfolders.
+        var versions = Path.Combine(robloxRoot, "Versions");
+        if (Directory.Exists(versions))
+            foreach (var v in Directory.GetDirectories(versions).Take(5))
+                foreach (var n in new[] { "content", "LocalStorage", "Downloads" })
+                { var p = Path.Combine(v,n); if (Directory.Exists(p)) yield return p; }
     }
 
-    private void ShowFlags()
+    private void ScanCache()
     {
-        SetPage("FFlags Editor", "Manage locally saved flags and apply only Roblox-allowlisted Player flags");
-        var top = new StackPanel();
-        top.Children.Add(Card(new StackPanel { Children = {
-            Heading("Roblox Player allowlist"),
-            Muted($"RBXCACHE recognizes {AllowedPlayerFlags.Count} flag names from Roblox's published allowlist. Unknown or non-allowlisted entries remain in your local list but are never written to the Player config. Roblox may update its allowlist at any time.")
-        }}));
-        var nameBox = new TextBox { Margin = new Thickness(0,4,0,6), ToolTip = "Flag name, e.g. FFlagDebugSkyGray" };
-        var valueBox = new TextBox { Text = "true", Margin = new Thickness(0,4,0,6), ToolTip = "Boolean or integer depending on flag prefix" };
-        var flagPicker = new ComboBox { ItemsSource = AllowedPlayerFlags.OrderBy(x => x).ToList(), IsEditable = false, Margin = new Thickness(0,4,0,6), ToolTip = "Choose a flag from Roblox's published Player allowlist" };
-        flagPicker.SelectionChanged += (_, _) =>
+        entries.Clear();
+        int added = 0;
+        foreach (var root in CacheRoots())
         {
-            if (flagPicker.SelectedItem is string selected)
+            try
             {
-                nameBox.Text = selected;
-                valueBox.Text = selected.StartsWith("FFlag", StringComparison.Ordinal) || selected.StartsWith("DFFlag", StringComparison.Ordinal) ? "true" : "0";
-            }
-        };
-        var addPanel = new StackPanel();
-        addPanel.Children.Add(new TextBlock { Text = "Choose an allowlisted Roblox Player flag", Foreground = (Brush)FindResource("MutedBrush") });
-        addPanel.Children.Add(flagPicker);
-        addPanel.Children.Add(new TextBlock { Text = "Flag name", Foreground = (Brush)FindResource("MutedBrush") }); addPanel.Children.Add(nameBox);
-        addPanel.Children.Add(new TextBlock { Text = "Flag value", Foreground = (Brush)FindResource("MutedBrush"), Margin = new Thickness(0,7,0,0) }); addPanel.Children.Add(valueBox);
-        addPanel.Children.Add(Btn("+ Add flag", (_, _) =>
-        {
-            var n = nameBox.Text.Trim();
-            if (n.Length == 0) { StatusText.Text = "Enter a flag name first"; return; }
-            if (flags.Any(x => x.Name.Equals(n, StringComparison.OrdinalIgnoreCase))) { StatusText.Text = "That flag already exists"; return; }
-            flags.Add(new FlagItem { Name = n, Value = valueBox.Text.Trim(), Enabled = true });
-            nameBox.Clear(); valueBox.Text = "true"; SaveFlags(); ShowFlags();
-        }));
-        top.Children.Add(Card(addPanel));
-
-        var listPanel = new StackPanel();
-        listPanel.Children.Add(Heading($"Your flags ({flags.Count})"));
-        if (flags.Count == 0) listPanel.Children.Add(Muted("No flags yet. Add a flag from Roblox's allowlist."));
-        foreach (var flag in flags.ToList())
-        {
-            var row = new Grid { Margin = new Thickness(0, 4, 0, 4) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var labels = new StackPanel();
-            labels.Children.Add(new TextBlock { Text = flag.Name, FontWeight = FontWeights.SemiBold });
-            labels.Children.Add(new TextBlock { Text = "Value: " + flag.Value + (AllowedPlayerFlags.Contains(flag.Name) ? " • allowlisted" : " • not allowlisted; local only"), Foreground = (Brush)FindResource("MutedBrush"), FontSize = 11 });
-            row.Children.Add(labels);
-            var toggle = new CheckBox { Content = flag.Enabled ? "ON" : "OFF", IsChecked = flag.Enabled, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 12, 0) };
-            toggle.Checked += (_, _) => { flag.Enabled = true; toggle.Content = "ON"; SaveFlags(); };
-            toggle.Unchecked += (_, _) => { flag.Enabled = false; toggle.Content = "OFF"; SaveFlags(); };
-            Grid.SetColumn(toggle, 1); row.Children.Add(toggle);
-            var del = Btn("Delete", (_, _) => { flags.Remove(flag); SaveFlags(); ShowFlags(); });
-            Grid.SetColumn(del, 2); row.Children.Add(del);
-            listPanel.Children.Add(Card(row));
-        }
-        top.Children.Add(listPanel);
-        var actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-        actions.Children.Add(Btn("Save local list", (_, _) => SaveFlags()));
-        actions.Children.Add(Btn("Apply allowlisted flags to Roblox", (_, _) => ApplyFlagsToRoblox()));
-        actions.Children.Add(Btn("Backup", (_, _) => BackupFlags()));
-        actions.Children.Add(Btn("Import JSON", (_, _) => ImportFlags()));
-        actions.Children.Add(Btn("Export JSON", (_, _) => ExportFlags()));
-        actions.Children.Add(Btn("Reset", (_, _) => { if (MessageBox.Show("Remove all locally saved flags?", "Confirm reset", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes) { flags.Clear(); SaveFlags(); ShowFlags(); } }));
-        top.Children.Add(actions);
-        PageContent.Children.Add(top);
-    }
-
-    private JsonNode? ConvertFlagValue(FlagItem flag)
-    {
-        var value = flag.Value.Trim();
-        if (flag.Name.StartsWith("FFlag", StringComparison.Ordinal) || flag.Name.StartsWith("DFFlag", StringComparison.Ordinal))
-        {
-            if (bool.TryParse(value, out var b)) return JsonValue.Create(b);
-            throw new InvalidOperationException($"{flag.Name} needs true or false.");
-        }
-        if (flag.Name.StartsWith("FInt", StringComparison.Ordinal) || flag.Name.StartsWith("DFInt", StringComparison.Ordinal))
-        {
-            if (int.TryParse(value, out var i)) return JsonValue.Create(i);
-            throw new InvalidOperationException($"{flag.Name} needs a whole-number value.");
-        }
-        throw new InvalidOperationException($"Unsupported flag type: {flag.Name}");
-    }
-
-    private void ApplyFlagsToRoblox()
-    {
-        var version = FindRobloxVersionFolder();
-        if (version == null)
-        {
-            MessageBox.Show("RBXCACHE could not find an installed Roblox Player version. Install or update Roblox from the official website or Microsoft Store, then try again.", "Roblox not found", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-        if (Process.GetProcessesByName("RobloxPlayerBeta").Length > 0)
-        {
-            MessageBox.Show("Close Roblox Player completely before applying settings. Then reopen RBXCACHE and try again.", "Close Roblox first", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-        var selected = flags.Where(f => f.Enabled && AllowedPlayerFlags.Contains(f.Name)).ToList();
-        if (selected.Count == 0)
-        {
-            MessageBox.Show("There are no enabled, allowlisted flags to apply. Non-allowlisted flags are deliberately excluded.", "Nothing to apply", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-        try
-        {
-            var configPath = Path.Combine(version, "ClientAppSettings.json");
-            JsonObject config;
-            if (File.Exists(configPath))
-            {
-                var parsed = JsonNode.Parse(File.ReadAllText(configPath));
-                config = parsed as JsonObject ?? throw new InvalidDataException("Existing ClientAppSettings.json is not a JSON object. It was left unchanged.");
-                var backup = configPath + ".rbxcache-backup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
-                File.Copy(configPath, backup, false);
-            }
-            else config = new JsonObject();
-
-            foreach (var flag in flags.Where(f => AllowedPlayerFlags.Contains(f.Name)))
-            {
-                if (flag.Enabled) config[flag.Name] = ConvertFlagValue(flag);
-                else config.Remove(flag.Name);
-            }
-            File.WriteAllText(configPath, config.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-            StatusText.Text = $"Applied {selected.Count} allowlisted flags to Roblox Player settings";
-            MessageBox.Show($"Applied {selected.Count} allowlisted flag(s) to:\n{configPath}\n\nA backup was made if a previous config existed. Roblox must be started normally for the settings to be read. Unlisted flags were not written.", "RBXCACHE settings applied", MessageBoxButton.OK, MessageBoxImage.Information);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show("Could not apply settings. No Roblox program files were modified. Details: " + ex.Message, "Apply failed", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-    }
-
-    private void BackupFlags()
-    {
-        if (!File.Exists(FlagsPath)) SaveFlags();
-        var dest = Path.Combine(root, "flags-backup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json");
-        File.Copy(FlagsPath, dest, true); StatusText.Text = "Backup created: " + Path.GetFileName(dest);
-    }
-    private void ImportFlags()
-    {
-        var d = new OpenFileDialog { Filter = "JSON files (*.json)|*.json|All files (*.*)|*.*" };
-        if (d.ShowDialog() != true) return;
-        try
-        {
-            var imported = JsonSerializer.Deserialize<List<FlagItem>>(File.ReadAllText(d.FileName)) ?? new();
-            flags.Clear(); foreach (var f in imported) flags.Add(f);
-            SaveFlags(); ShowFlags();
-        }
-        catch (Exception ex) { MessageBox.Show("Could not import JSON: " + ex.Message, "Import error", MessageBoxButton.OK, MessageBoxImage.Error); }
-    }
-    private void ExportFlags()
-    {
-        var d = new SaveFileDialog { Filter = "JSON files (*.json)|*.json", FileName = "rbxcache-flags.json" };
-        if (d.ShowDialog() != true) return;
-        File.WriteAllText(d.FileName, JsonSerializer.Serialize(flags, new JsonSerializerOptions { WriteIndented = true }));
-        StatusText.Text = "JSON exported";
-    }
-
-    private void ShowPacks(string kind)
-    {
-        var isSky = kind == "Sky";
-        SetPage(isSky ? "Custom Skies" : "Texture Packs", isSky ? "Organize and preview your own sky assets" : "Organize and preview your own texture assets");
-        var folder = Path.Combine(root, isSky ? "CustomSkies" : "TexturePacks");
-        Directory.CreateDirectory(folder);
-        var stack = new StackPanel();
-        stack.Children.Add(Card(new StackPanel { Children = {
-            Heading("Local asset library"),
-            Muted($"Files are stored in: {folder}"),
-            Muted("RBXCACHE does not replace Roblox Player files or inject custom visuals into live games. Use these assets in your own Roblox Studio projects through Studio's supported import workflow."),
-            Btn("Import folder", (_, _) => ImportPackFolder(folder, kind))
-        }}));
-        var dirs = Directory.GetDirectories(folder);
-        stack.Children.Add(Heading($"Available {kind.ToLowerInvariant()} packs ({dirs.Length})"));
-        if (dirs.Length == 0) stack.Children.Add(Muted("No packs yet. Import a folder containing your own assets."));
-        foreach (var dir in dirs)
-        {
-            var files = Directory.GetFiles(dir, "*", SearchOption.AllDirectories);
-            var row = new DockPanel { LastChildFill = true };
-            var open = Btn("Open folder", (_, _) => Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true }));
-            row.Children.Add(open);
-            var title = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
-            title.Children.Add(new TextBlock { Text = Path.GetFileName(dir), FontWeight = FontWeights.SemiBold });
-            title.Children.Add(Muted($"{files.Length} files • Stored locally"));
-            row.Children.Add(title);
-            var previewFile = files.FirstOrDefault(f => new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif" }.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase));
-            if (previewFile != null)
-            {
-                try
+                foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
                 {
-                    var bitmap = new BitmapImage();
-                    bitmap.BeginInit(); bitmap.UriSource = new Uri(previewFile); bitmap.DecodePixelWidth = 150; bitmap.CacheOption = BitmapCacheOption.OnLoad; bitmap.EndInit(); bitmap.Freeze();
-                    var image = new Image { Source = bitmap, Width = 100, Height = 64, Stretch = Stretch.Uniform, Margin = new Thickness(12, 0, 0, 0) };
-                    DockPanel.SetDock(image, Dock.Right); row.Children.Add(image);
+                    try
+                    {
+                        var info = new FileInfo(file);
+                        if (!info.Exists) continue;
+                        entries.Add(new CacheEntry { Path=file, Name=info.Name, Type=Classify(info.Extension), Size=info.Length, LastUsed=info.LastWriteTime, Id=Path.GetFileNameWithoutExtension(info.Name) });
+                        if (++added >= 12000) break;
+                    } catch { }
                 }
-                catch { }
             }
-            stack.Children.Add(Card(row));
+            catch { }
+            if (added >= 12000) break;
         }
-        PageContent.Children.Add(stack);
+        // Also list locally imported creator packs as a separate, safe-to-manage library.
+        foreach (var kind in new[] { "TexturePacks", "CustomSkies" })
+        {
+            var folder = Path.Combine(appRoot,kind);
+            try { foreach (var file in Directory.EnumerateFiles(folder,"*",SearchOption.AllDirectories).Take(Math.Max(0,12000-added)))
+            { var i=new FileInfo(file); entries.Add(new CacheEntry { Path=file,Name=i.Name,Type=Classify(i.Extension),Size=i.Length,LastUsed=i.LastWriteTime,Id=Path.GetFileNameWithoutExtension(i.Name),Category="RBXCACHE library" }); added++; } } catch { }
+        }
+        ApplyFilters(); BuildCategoryChips();
+        StatusText.Text = $"Indexed {entries.Count:N0} local files • cache is read-only";
     }
 
-    private void ImportPackFolder(string target, string kind)
+    private void ApplyFilters()
     {
-        var dialog = new OpenFolderDialog { Title = "Choose a folder containing your own pack assets", Multiselect = false };
-        if (dialog.ShowDialog() != true) return;
-        var source = dialog.FolderName;
-        var folderName = Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        if (string.IsNullOrWhiteSpace(folderName)) folderName = kind + "Pack";
-        var dest = Path.Combine(target, folderName);
-        if (Directory.Exists(dest))
+        var q = SearchBox?.Text?.Trim() ?? "";
+        var type = (TypeFilter?.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "All types";
+        var category = (CategoryFilter?.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "All categories";
+        var filtered = entries.Where(e =>
+            (activeChip == "All" || (activeChip == "Live" ? false : MatchesCategory(e,activeChip))) &&
+            (string.IsNullOrEmpty(q) || e.Name.Contains(q,StringComparison.OrdinalIgnoreCase) || e.Id.Contains(q,StringComparison.OrdinalIgnoreCase) || e.Type.Contains(q,StringComparison.OrdinalIgnoreCase) || e.Path.Contains(q,StringComparison.OrdinalIgnoreCase)) &&
+            (type == "All types" || TypeMatchesFilter(e,type)) &&
+            (category == "All categories" || (category == "Roblox cache" && e.Category=="Roblox cache") || (category == "RBXCACHE library" && e.Category=="RBXCACHE library"))).ToList();
+        CacheGrid.ItemsSource = filtered;
+        CountText.Text = $"{filtered.Count:N0} of {entries.Count:N0} shown • {CacheEntry.FormatSize(filtered.Sum(x=>x.Size))}";
+    }
+
+    private static bool TypeMatchesFilter(CacheEntry e,string f) => f switch
+    { "Images" => MatchesCategory(e,"Images"), "Textures" => MatchesCategory(e,"Textures"), "Meshes" => MatchesCategory(e,"Meshes"), "Models" => MatchesCategory(e,"Models"), "Sounds" => MatchesCategory(e,"Sounds"), "Fonts" => MatchesCategory(e,"Fonts"), "Video" => MatchesCategory(e,"Video"), "Other" => MatchesCategory(e,"Other"), _ => true };
+
+    private void CacheSelection_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (CacheGrid.SelectedItem is not CacheEntry item) { DetailTitle.Text="Nothing selected"; DetailHint.Text="Select an entry to see its details and preview."; DetailInfo.Text=""; PreviewBorder.Visibility=Visibility.Collapsed; return; }
+        DetailTitle.Text=item.Name; DetailHint.Text=$"{item.Type.ToUpperInvariant()} • {item.Category}";
+        DetailInfo.Text=$"\nID\n{item.Id}\n\nSize\n{item.SizeText}\n\nLast modified\n{item.LastUsedText}\n\nLocation\n{item.Path}\n\nCache hit count is not provided by the local file metadata.";
+        PreviewBorder.Visibility=Visibility.Collapsed;
+        if (new[]{".png",".jpg",".jpeg",".bmp",".gif"}.Contains(Path.GetExtension(item.Path),StringComparer.OrdinalIgnoreCase))
         {
-            var answer = MessageBox.Show($"{folderName} already exists. Replace the library copy?", "Replace pack", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (answer != MessageBoxResult.Yes) return;
-            Directory.Delete(dest, true);
+            try { var bmp=new BitmapImage(); bmp.BeginInit(); bmp.UriSource=new Uri(item.Path); bmp.CacheOption=BitmapCacheOption.OnLoad; bmp.DecodePixelWidth=500; bmp.EndInit(); bmp.Freeze(); PreviewImage.Source=bmp; PreviewBorder.Visibility=Visibility.Visible; } catch { }
         }
+    }
+
+    private void StartWatchers()
+    {
+        foreach(var root in CacheRoots()) try { var w=new FileSystemWatcher(root) { IncludeSubdirectories=true,EnableRaisingEvents=true,NotifyFilter=NotifyFilters.FileName|NotifyFilters.LastWrite|NotifyFilters.Size }; w.Created+=Watcher_Changed; w.Changed+=Watcher_Changed; watchers.Add(w); } catch { }
+        WatchState.Text=watchEnabled && watchers.Count>0 ? "● Watching cache" : "● Cache watcher unavailable";
+    }
+    private void Watcher_Changed(object? sender,FileSystemEventArgs e)
+    {
+        if (!watchEnabled) return;
+        Dispatcher.BeginInvoke(() => { liveEvents.Insert(0,$"{DateTime.Now:HH:mm:ss}  {e.ChangeType}  {Path.GetFileName(e.FullPath)}"); while(liveEvents.Count>200) liveEvents.RemoveAt(liveEvents.Count-1); StatusText.Text=$"Live cache event: {Path.GetFileName(e.FullPath)}"; });
+    }
+
+    private void UpdateRobloxStatus()
+    {
+        var p=Path.Combine(robloxRoot,"Versions");
+        bool found=false; try { found=Directory.Exists(p)&&Directory.GetDirectories(p).Any(d=>File.Exists(Path.Combine(d,"RobloxPlayerBeta.exe"))); } catch { }
+        bool running=Process.GetProcessesByName("RobloxPlayerBeta").Length>0;
+        RobloxState.Text=running ? "● Roblox is open" : found ? "● Roblox is closed" : "● Roblox not detected";
+        RobloxState.Foreground=new System.Windows.Media.SolidColorBrush(running?System.Windows.Media.Color.FromRgb(84,204,151):System.Windows.Media.Color.FromRgb(157,142,173));
+    }
+
+    private void LoadConfigProfiles()
+    {
+        configs.Clear(); var folder=Path.Combine(appRoot,"Configs");
+        try { foreach(var f in Directory.GetFiles(folder,"*.json")) { try { var json=File.ReadAllText(f); using var doc=JsonDocument.Parse(json); configs.Add(new ConfigProfile{Name=Path.GetFileNameWithoutExtension(f),FilePath=f,Json=JsonNode.Parse(json)?.ToJsonString(new JsonSerializerOptions{WriteIndented=true})??json}); } catch { } } } catch { }
+    }
+
+    private void ShowConfigManager()
+    {
+        LoadConfigProfiles();
+        var win=new Window { Title="RBXCACHE • Config Manager",Owner=this,Width=900,Height=620,MinWidth=700,MinHeight=480,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(13,9,19)),Foreground=System.Windows.Media.Brushes.White };
+        var root=new DockPanel { Margin=new Thickness(16) };
+        var heading=new StackPanel(); heading.Children.Add(new TextBlock{Text="Configs",FontSize=27,FontWeight=FontWeights.Bold,Foreground=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(199,164,255))}); heading.Children.Add(new TextBlock{Text="Import and organize JSON profiles. Imported configs are stored locally and are not blindly applied to Roblox.",Foreground=System.Windows.Media.Brushes.LightGray,Margin=new Thickness(0,5,0,12)});
+        var actions=new WrapPanel();
+        Button make(string label,Action action){var b=new Button{Content=label};b.Click+=(_,_)=>action();return b;}
+        var list=new ListBox{Width=260,Background=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(20,14,29)),Foreground=System.Windows.Media.Brushes.White,BorderBrush=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(65,46,86)),DisplayMemberPath="Name"};
+        var editor=new TextBox{AcceptsReturn=true,AcceptsTab=true,TextWrapping=TextWrapping.NoWrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,FontFamily=new System.Windows.Media.FontFamily("Consolas"),FontSize=12};
+        var selected=new TextBlock{Text="No config selected",Foreground=System.Windows.Media.Brushes.LightGray,Margin=new Thickness(5)};
+        void choose(){ if(list.SelectedItem is ConfigProfile p){selected.Text=p.Name+" • JSON preview";editor.Text=p.Json;} }
+        list.SelectionChanged+=(_,_)=>choose();
+        actions.Children.Add(make("Import .json...",()=>{var d=new OpenFileDialog{Filter="JSON config (*.json)|*.json",Multiselect=true};if(d.ShowDialog(win)!=true)return;foreach(var file in d.FileNames){try{var json=File.ReadAllText(file);using var doc=JsonDocument.Parse(json);var safe=JsonNode.Parse(json)?.ToJsonString(new JsonSerializerOptions{WriteIndented=true})??"{}";var dest=Path.Combine(appRoot,"Configs",Path.GetFileName(file));if(File.Exists(dest))dest=Path.Combine(appRoot,"Configs",Path.GetFileNameWithoutExtension(file)+"-"+DateTime.Now.ToString("HHmmss")+".json");File.WriteAllText(dest,safe);}catch(Exception ex){MessageBox.Show(win,$"Skipped {Path.GetFileName(file)}: {ex.Message}","Invalid JSON",MessageBoxButton.OK,MessageBoxImage.Warning);}}LoadConfigProfiles();list.ItemsSource=configs;if(configs.Count>0)list.SelectedIndex=0;}));
+        actions.Children.Add(make("Export copy...",()=>{if(list.SelectedItem is not ConfigProfile p)return;var d=new SaveFileDialog{Filter="JSON config (*.json)|*.json",FileName=p.Name+".json"};if(d.ShowDialog(win)==true)File.Copy(p.FilePath,d.FileName,true);}));
+        actions.Children.Add(make("Delete",()=>{if(list.SelectedItem is not ConfigProfile p)return;if(MessageBox.Show(win,$"Delete local config '{p.Name}'?","Confirm",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;File.Delete(p.FilePath);LoadConfigProfiles();list.ItemsSource=configs;editor.Clear();}));
+        actions.Children.Add(make("Import texture folder...",()=>ImportAssetFolder("TexturePacks",win)));
+        actions.Children.Add(make("Import sky folder...",()=>ImportAssetFolder("CustomSkies",win)));
+        actions.Children.Add(make("Open config folder",()=>Process.Start(new ProcessStartInfo(Path.Combine(appRoot,"Configs")){UseShellExecute=true})));
+        actions.Children.Add(make("Open texture library",()=>Process.Start(new ProcessStartInfo(Path.Combine(appRoot,"TexturePacks")){UseShellExecute=true})));
+        actions.Children.Add(make("Open sky library",()=>Process.Start(new ProcessStartInfo(Path.Combine(appRoot,"CustomSkies")){UseShellExecute=true})));
+        DockPanel.SetDock(heading,Dock.Top);root.Children.Add(heading);DockPanel.SetDock(actions,Dock.Top);root.Children.Add(actions);
+        var body=new Grid{Margin=new Thickness(0,12,0,0)};body.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(260)});body.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});body.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});body.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
+        Grid.SetColumnSpan(selected,2);body.Children.Add(selected);Grid.SetRow(list,1);body.Children.Add(list);Grid.SetColumn(editor,1);Grid.SetRow(editor,1);body.Children.Add(editor);root.Children.Add(body);win.Content=root;
+        list.ItemsSource=configs;if(configs.Count>0)list.SelectedIndex=0;win.ShowDialog();
+    }
+
+
+    private void ImportAssetFolder(string libraryName, Window owner)
+    {
+        var dialog = new OpenFolderDialog { Title = "Choose a folder containing your own creator assets", Multiselect = false };
+        if (dialog.ShowDialog(owner) != true) return;
+        var source = dialog.FolderName;
+        var name = Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (string.IsNullOrWhiteSpace(name)) name = "ImportedPack";
+        var destination = Path.Combine(appRoot, libraryName, name);
         try
         {
-            CopyDirectory(source, dest);
-            StatusText.Text = $"Imported {kind} pack: {folderName}";
-            ShowPacks(kind);
+            if (Directory.Exists(destination))
+            {
+                if (MessageBox.Show(owner, $"Replace the local library copy '{name}'?", "Replace pack", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                Directory.Delete(destination, true);
+            }
+            CopyFolder(source, destination);
+            StatusText.Text = $"Imported {name} into {libraryName}";
+            ScanCache();
         }
-        catch (Exception ex) { MessageBox.Show("Could not import folder: " + ex.Message, "Import failed", MessageBoxButton.OK, MessageBoxImage.Error); }
+        catch (Exception ex) { MessageBox.Show(owner, ex.Message, "Import failed", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
 
-    private static void CopyDirectory(string source, string destination)
+    private static void CopyFolder(string source, string destination)
     {
         Directory.CreateDirectory(destination);
         foreach (var file in Directory.GetFiles(source)) File.Copy(file, Path.Combine(destination, Path.GetFileName(file)), true);
-        foreach (var dir in Directory.GetDirectories(source)) CopyDirectory(dir, Path.Combine(destination, Path.GetFileName(dir)));
+        foreach (var dir in Directory.GetDirectories(source)) CopyFolder(dir, Path.Combine(destination, Path.GetFileName(dir)));
     }
 
-    private void ShowGuide()
+    private void Browse_Click(object s,RoutedEventArgs e){activeChip="All";ApplyFilters();BuildCategoryChips();StatusText.Text="Browse • read-only local cache explorer";}
+    private void Manage_Click(object s,RoutedEventArgs e)=>ShowConfigManager();
+    private void Flags_Click(object s,RoutedEventArgs e)=>ShowFlagsWindow();
+    private void ShowFlagsWindow()
     {
-        SetPage("Guide", "How to use RBXCACHE safely");
-        var s = new StackPanel();
-        s.Children.Add(Card(new StackPanel { Children = { Heading("1. FFlags Editor"), Muted("Add a flag, set its value and enable it. Only flags in Roblox's published Player allowlist can be applied. Close Roblox Player before applying. RBXCACHE backs up an existing ClientAppSettings.json before changing it.") } }));
-        s.Children.Add(Card(new StackPanel { Children = { Heading("2. Texture Packs and Custom Skies"), Muted("Import complete folders into your local library. RBXCACHE organizes your own assets for use in Roblox Studio. It does not replace Roblox Player textures, sky files, or other client assets.") } }));
-        s.Children.Add(Card(new StackPanel { Children = { Heading("3. Backups and JSON"), Muted("Use Backup before editing. Export JSON to share a configuration, or Import JSON to load one. Always review imported flags before applying them.") } }));
-        s.Children.Add(Card(new StackPanel { Children = { Heading("Official references"), Muted("Roblox FastFlag allowlist: https://devforum.roblox.com/t/allowlist-for-local-client-configuration-via-fast-flags/3966569\nThird-party program rules: https://en.help.roblox.com/hc/en-us/articles/56300668614548-Third-Party-Programs-and-Your-Roblox-Account") } }));
-        PageContent.Children.Add(s);
+        var path=Path.Combine(appRoot,"flags.json");List<FlagItem> flags=new();try{if(File.Exists(path))flags=JsonSerializer.Deserialize<List<FlagItem>>(File.ReadAllText(path))??new();}catch{}
+        var win=new Window{Title="RBXCACHE • FFlags",Owner=this,Width=760,Height=600,Background=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(13,9,19)),Foreground=System.Windows.Media.Brushes.White};var panel=new DockPanel{Margin=new Thickness(16)};var top=new StackPanel();top.Children.Add(new TextBlock{Text="FFlags",FontSize=26,FontWeight=FontWeights.Bold,Foreground=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(199,164,255))});top.Children.Add(new TextBlock{Text="Local flag profiles. Only Roblox-published allowlisted flags may be exported to Player settings.",Foreground=System.Windows.Media.Brushes.LightGray,Margin=new Thickness(0,5,0,10)});DockPanel.SetDock(top,Dock.Top);panel.Children.Add(top);
+        var grid=new DataGrid{AutoGenerateColumns=false,ItemsSource=flags,CanUserAddRows=false};grid.Columns.Add(new DataGridCheckBoxColumn{Header="On",Binding=new System.Windows.Data.Binding("Enabled"){Mode=System.Windows.Data.BindingMode.TwoWay}});grid.Columns.Add(new DataGridTextColumn{Header="Flag",Binding=new System.Windows.Data.Binding("Name"),Width=new DataGridLength(1,DataGridLengthUnitType.Star)});grid.Columns.Add(new DataGridTextColumn{Header="Value",Binding=new System.Windows.Data.Binding("Value"),Width=120});panel.Children.Add(grid);
+        var buttons=new WrapPanel();Button b(string t,Action a){var x=new Button{Content=t};x.Click+=(_,_)=>a();return x;}buttons.Children.Add(b("Import JSON",()=>{var d=new OpenFileDialog{Filter="JSON (*.json)|*.json"};if(d.ShowDialog(win)==true)try{var loaded=JsonSerializer.Deserialize<List<FlagItem>>(File.ReadAllText(d.FileName))??new();flags.Clear();flags.AddRange(loaded);grid.ItemsSource=null;grid.ItemsSource=flags;}catch(Exception ex){MessageBox.Show(win,ex.Message,"Import failed");}}));buttons.Children.Add(b("Export JSON",()=>{var d=new SaveFileDialog{Filter="JSON (*.json)|*.json",FileName="rbxcache-flags.json"};if(d.ShowDialog(win)==true)File.WriteAllText(d.FileName,JsonSerializer.Serialize(flags,new JsonSerializerOptions{WriteIndented=true}));}));buttons.Children.Add(b("Save locally",()=>File.WriteAllText(path,JsonSerializer.Serialize(flags,new JsonSerializerOptions{WriteIndented=true}))));buttons.Children.Add(b("Apply allowlisted flags",()=>ApplyFlags(flags)));DockPanel.SetDock(buttons,Dock.Bottom);panel.Children.Add(buttons);win.Content=panel;win.ShowDialog();
     }
-
-    private void ShowSettings()
+    private void ApplyFlags(List<FlagItem> flags)
     {
-        SetPage("Settings", "Local app storage and Roblox detection");
-        var s = new StackPanel();
-        var version = FindRobloxVersionFolder();
-        s.Children.Add(Card(new StackPanel { Children = {
-            Heading("Roblox Player detection"),
-            Muted(version ?? "Roblox Player was not detected in the standard local installation folder."),
-            Btn("Refresh detection", (_, _) => ShowSettings()),
-            Btn("Open detected Roblox folder", (_, _) => { if (version != null) Process.Start(new ProcessStartInfo(version) { UseShellExecute = true }); else MessageBox.Show("No standard Roblox Player installation was detected."); })
-        }}));
-        s.Children.Add(Card(new StackPanel { Children = { Heading("RBXCACHE storage"), Muted(root), Btn("Open RBXCACHE data folder", (_, _) => Process.Start(new ProcessStartInfo(root) { UseShellExecute = true })) } }));
-        s.Children.Add(Card(new StackPanel { Children = { Heading("About"), Muted("RBXCACHE v0.2.0 • Local Windows desktop utility. Only Roblox-allowlisted Player flags are applied. Asset packs are organized locally for creator workflows; live Player client replacement is intentionally not supported.") } }));
-        PageContent.Children.Add(s);
+        var versionRoot=Path.Combine(robloxRoot,"Versions");string? version=null;try{version=Directory.Exists(versionRoot)?Directory.GetDirectories(versionRoot).Where(d=>File.Exists(Path.Combine(d,"RobloxPlayerBeta.exe"))).OrderByDescending(Directory.GetLastWriteTimeUtc).FirstOrDefault():null;}catch{}
+        if(version==null){MessageBox.Show("Roblox Player was not detected in the standard installation folder.");return;}if(Process.GetProcessesByName("RobloxPlayerBeta").Length>0){MessageBox.Show("Close Roblox Player before applying settings.");return;}
+        var configPath=Path.Combine(version,"ClientAppSettings.json");try{JsonObject obj=File.Exists(configPath)?JsonNode.Parse(File.ReadAllText(configPath)) as JsonObject??throw new InvalidDataException("Existing settings file is not a JSON object."):new JsonObject();if(File.Exists(configPath))File.Copy(configPath,configPath+".rbxcache-backup-"+DateTime.Now.ToString("yyyyMMdd-HHmmss"),false);
+            foreach(var f in flags.Where(f=>allowedFlags.Contains(f.Name))){JsonNode? val;if(f.Name.StartsWith("FFlag")||f.Name.StartsWith("DFFlag")){if(!bool.TryParse(f.Value,out var v))throw new InvalidDataException($"{f.Name} requires true/false");val=JsonValue.Create(v);}else if(f.Name.StartsWith("FInt")||f.Name.StartsWith("DFInt")){if(!int.TryParse(f.Value,out var v))throw new InvalidDataException($"{f.Name} requires an integer");val=JsonValue.Create(v);}else continue;if(f.Enabled)obj[f.Name]=val;else obj.Remove(f.Name);}File.WriteAllText(configPath,obj.ToJsonString(new JsonSerializerOptions{WriteIndented=true}));MessageBox.Show("Allowlisted flags saved. Roblox may ignore flags not in its current official allowlist.");}catch(Exception ex){MessageBox.Show("Could not apply flags: "+ex.Message);}
     }
 
-    private void Overview_Click(object sender, RoutedEventArgs e) => ShowOverview();
-    private void Flags_Click(object sender, RoutedEventArgs e) => ShowFlags();
-    private void Textures_Click(object sender, RoutedEventArgs e) => ShowPacks("Texture");
-    private void Skies_Click(object sender, RoutedEventArgs e) => ShowPacks("Sky");
-    private void Guide_Click(object sender, RoutedEventArgs e) => ShowGuide();
-    private void Settings_Click(object sender, RoutedEventArgs e) => ShowSettings();
+    private CacheEntry? Selected=>CacheGrid.SelectedItem as CacheEntry;
+    private void ExportSelected_Click(object s,RoutedEventArgs e){if(Selected is not CacheEntry item)return;var d=new SaveFileDialog{FileName=item.Name,Filter="All files (*.*)|*.*"};if(d.ShowDialog()==true)try{File.Copy(item.Path,d.FileName,true);StatusText.Text="Exported a copy of "+item.Name;}catch(Exception ex){MessageBox.Show(ex.Message,"Export failed");}}
+    private void OpenSelected_Click(object s,RoutedEventArgs e){if(Selected is not CacheEntry item)return;try{Process.Start(new ProcessStartInfo(item.Path){UseShellExecute=true});}catch(Exception ex){MessageBox.Show(ex.Message,"Open failed");}}
+    private void CopyId_Click(object s,RoutedEventArgs e){if(Selected is not CacheEntry item)return;Clipboard.SetText(item.Id);StatusText.Text="Copied ID";}
+    private void Reload_Click(object s,RoutedEventArgs e){UpdateRobloxStatus();ScanCache();}
+    private void OpenCache_Click(object s,RoutedEventArgs e){if(Directory.Exists(robloxRoot))Process.Start(new ProcessStartInfo(robloxRoot){UseShellExecute=true});else MessageBox.Show("Roblox data folder not found.");}
+    private void OpenData_Click(object s,RoutedEventArgs e)=>Process.Start(new ProcessStartInfo(appRoot){UseShellExecute=true});
+    private void Quit_Click(object s,RoutedEventArgs e)=>Close();
+    private void ImportConfig_Click(object s,RoutedEventArgs e)=>ShowConfigManager();
+    private void ExportConfig_Click(object s,RoutedEventArgs e)=>ShowConfigManager();
+    private void Live_Click(object s,RoutedEventArgs e){var w=new Window{Title="RBXCACHE • Live events",Owner=this,Width=650,Height=500,Background=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(13,9,19)),Foreground=System.Windows.Media.Brushes.White,Content=new ListBox{ItemsSource=liveEvents,Background=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(13,9,19)),Foreground=System.Windows.Media.Brushes.White}};w.ShowDialog();}
+    private void ClearLive_Click(object s,RoutedEventArgs e){liveEvents.Clear();StatusText.Text="Live event list cleared";}
+    private void Watch_Click(object s,RoutedEventArgs e){watchEnabled=!watchEnabled;foreach(var w in watchers)w.EnableRaisingEvents=watchEnabled;WatchState.Text=watchEnabled?"● Watching cache":"● Cache watch paused";}
+    private void ClearFilters_Click(object s,RoutedEventArgs e){SearchBox.Clear();TypeFilter.SelectedIndex=0;CategoryFilter.SelectedIndex=0;activeChip="All";ApplyFilters();BuildCategoryChips();}
+    private void About_Click(object s,RoutedEventArgs e)=>MessageBox.Show("RBXCACHE 2.0\nLocal cache explorer, JSON config library and creator asset organizer.\nCache browsing is read-only; exporting makes a copy. No Roblox client injection or asset replacement.","About RBXCACHE");
+    private void Filter_Changed(object s,RoutedEventArgs e){if(IsLoaded)ApplyFilters();}
 }

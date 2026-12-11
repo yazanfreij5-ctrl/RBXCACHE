@@ -1,50 +1,50 @@
 <Window x:Class="RBXCache.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="RBXCACHE" Height="760" Width="1120" MinHeight="650" MinWidth="900"
-        WindowStartupLocation="CenterScreen" Background="{StaticResource BgBrush}"
-        Foreground="White">
-  <Grid>
-    <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="225"/>
-      <ColumnDefinition Width="*"/>
-    </Grid.ColumnDefinitions>
-    <Border Grid.Column="0" Background="#15101E" BorderBrush="#30243F" BorderThickness="0,0,1,0">
-      <DockPanel Margin="16">
-        <StackPanel DockPanel.Dock="Top" Margin="4,8,4,28">
-          <TextBlock Text="RBXCACHE" FontSize="25" FontWeight="Bold" Foreground="{StaticResource PurpleLightBrush}"/>
-          <TextBlock Text="ROBLOX CUSTOMIZATION TOOL" FontSize="9" Foreground="{StaticResource MutedBrush}" Margin="1,4,0,0"/>
-        </StackPanel>
-        <StackPanel DockPanel.Dock="Bottom" Margin="4,18,4,4">
-          <TextBlock Text="LOCAL MODE  •  V0.2.0" Foreground="{StaticResource MutedBrush}" FontSize="10"/>
-        </StackPanel>
-        <StackPanel>
-          <Button Content="⌂   Overview" Click="Overview_Click" HorizontalContentAlignment="Left"/>
-          <Button Content="⚡   FFlags Editor" Click="Flags_Click" HorizontalContentAlignment="Left"/>
-          <Button Content="▧   Texture Packs" Click="Textures_Click" HorizontalContentAlignment="Left"/>
-          <Button Content="☁   Custom Skies" Click="Skies_Click" HorizontalContentAlignment="Left"/>
-          <Button Content="▤   Guide" Click="Guide_Click" HorizontalContentAlignment="Left"/>
-          <Button Content="⚙   Settings" Click="Settings_Click" HorizontalContentAlignment="Left"/>
-        </StackPanel>
-      </DockPanel>
-    </Border>
-    <Grid Grid.Column="1" Margin="30">
-      <Grid.RowDefinitions>
-        <RowDefinition Height="Auto"/>
-        <RowDefinition Height="*"/>
-        <RowDefinition Height="Auto"/>
-      </Grid.RowDefinitions>
-      <StackPanel Grid.Row="0" Margin="0,0,0,22">
-        <TextBlock x:Name="PageTitle" Text="Overview" FontSize="27" FontWeight="Bold"/>
-        <TextBlock x:Name="PageSubtitle" Text="Your local Roblox customization workspace" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,0"/>
-      </StackPanel>
-      <Grid Grid.Row="1">
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
-          <StackPanel x:Name="PageContent"/>
-        </ScrollViewer>
+        Title="RBXCACHE" Height="850" Width="1450" MinHeight="650" MinWidth="1050"
+        WindowStartupLocation="CenterScreen" Background="#09070D" Foreground="#EAE4F4"
+        WindowState="Maximized">
+  <Window.Resources>
+    <Style TargetType="Button"><Setter Property="Foreground" Value="#EAE4F4"/><Setter Property="Background" Value="#21172E"/><Setter Property="BorderBrush" Value="#49345F"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="12,7"/><Setter Property="Margin" Value="2"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FontSize" Value="12"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="7" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></ControlTemplate></Setter.Value></Setter></Style>
+    <Style TargetType="TextBox"><Setter Property="Foreground" Value="#F3EDF9"/><Setter Property="Background" Value="#15101E"/><Setter Property="BorderBrush" Value="#39294C"/><Setter Property="Padding" Value="9,7"/><Setter Property="CaretBrush" Value="White"/></Style>
+    <Style TargetType="ComboBox"><Setter Property="Foreground" Value="#F3EDF9"/><Setter Property="Background" Value="#21172E"/><Setter Property="BorderBrush" Value="#49345F"/><Setter Property="Padding" Value="7,5"/></Style>
+    <Style TargetType="DataGrid"><Setter Property="Background" Value="#0D0913"/><Setter Property="Foreground" Value="#EAE4F4"/><Setter Property="BorderBrush" Value="#39294C"/><Setter Property="RowBackground" Value="#100B18"/><Setter Property="AlternatingRowBackground" Value="#160F21"/><Setter Property="GridLinesVisibility" Value="Horizontal"/><Setter Property="HorizontalGridLinesBrush" Value="#2B2039"/><Setter Property="HeadersVisibility" Value="Column"/><Setter Property="CanUserAddRows" Value="False"/><Setter Property="AutoGenerateColumns" Value="False"/><Setter Property="IsReadOnly" Value="True"/><Setter Property="RowHeight" Value="34"/><Setter Property="ColumnHeaderHeight" Value="34"/></Style>
+    <Style TargetType="DataGridColumnHeader"><Setter Property="Background" Value="#100B18"/><Setter Property="Foreground" Value="#AFA0C3"/><Setter Property="BorderBrush" Value="#39294C"/><Setter Property="Padding" Value="8,5"/><Setter Property="FontWeight" Value="Normal"/></Style>
+  </Window.Resources>
+  <DockPanel>
+    <Menu DockPanel.Dock="Top" Background="#09070D" Foreground="#EAE4F4" Padding="5,4">
+      <MenuItem Header="File"><MenuItem Header="Reload cache" Click="Reload_Click"/><MenuItem Header="Open cache folder" Click="OpenCache_Click"/><Separator/><MenuItem Header="Open RBXCACHE data folder" Click="OpenData_Click"/><Separator/><MenuItem Header="Quit" Click="Quit_Click"/></MenuItem>
+      <MenuItem Header="Entry"><MenuItem Header="Export selected file..." Click="ExportSelected_Click"/><MenuItem Header="Open selected file" Click="OpenSelected_Click"/><MenuItem Header="Copy ID" Click="CopyId_Click"/></MenuItem>
+      <MenuItem Header="Configs"><MenuItem Header="Add config (.json)..." Click="ImportConfig_Click"/><MenuItem Header="Manage configs" Click="Manage_Click"/><MenuItem Header="Export selected config..." Click="ExportConfig_Click"/></MenuItem>
+      <MenuItem Header="Live"><MenuItem Header="Watch cache live" IsCheckable="True" IsChecked="True" Click="Watch_Click"/><MenuItem Header="Show live list" Click="Live_Click"/><MenuItem Header="Clear live list" Click="ClearLive_Click"/></MenuItem>
+      <MenuItem Header="View"><MenuItem Header="Refresh" InputGestureText="F5" Click="Reload_Click"/><MenuItem Header="Clear filters" Click="ClearFilters_Click"/></MenuItem>
+      <MenuItem Header="Help"><MenuItem Header="About RBXCACHE" Click="About_Click"/></MenuItem>
+    </Menu>
+    <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <Border Grid.Column="0" Background="#100A18" BorderBrush="#38264C" BorderThickness="0,0,1,0">
+        <DockPanel Margin="0,0,0,10">
+          <StackPanel DockPanel.Dock="Top" Margin="7,18,7,26"><TextBlock Text="RBXCACHE" FontSize="25" FontWeight="Bold" Foreground="#C7A4FF"/><TextBlock Text="CACHE EXPLORER" FontSize="9" Foreground="#9888AA" Margin="2,4,0,0"/><TextBlock Text="v2.0.0" FontSize="10" Foreground="#766789" Margin="2,12,0,0"/></StackPanel>
+          <StackPanel DockPanel.Dock="Bottom" Margin="7,10,7,0"><TextBlock x:Name="RobloxState" Text="● Roblox status unknown" Foreground="#9D8EAD" FontSize="10" Margin="4,5"/><TextBlock x:Name="WatchState" Text="● Watching cache" Foreground="#5ACD9A" FontSize="10" Margin="4,5"/></StackPanel>
+          <StackPanel>
+            <Button Content="Browse" HorizontalContentAlignment="Left" Background="#302044" Click="Browse_Click"/><TextBlock Text="What is in the cache" Foreground="#877895" FontSize="10" Margin="15,0,0,13"/>
+            <Button Content="Manage" HorizontalContentAlignment="Left" Click="Manage_Click"/><TextBlock Text="Configs, packs and help" Foreground="#877895" FontSize="10" Margin="15,0,0,13"/>
+            <Button Content="FFlags" HorizontalContentAlignment="Left" Click="Flags_Click"/><TextBlock Text="Supported local settings" Foreground="#877895" FontSize="10" Margin="15,0,0,13"/>
+          </StackPanel>
+        </DockPanel>
+      </Border>
+      <Grid Grid.Column="1" Margin="10,8,10,7">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Grid Grid.Row="0" Margin="0,0,0,8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><WrapPanel x:Name="CategoryChips" VerticalAlignment="Center"/><TextBlock Grid.Column="1" x:Name="CountText" Text="Scanning..." Foreground="#A99AB9" VerticalAlignment="Center" Margin="8,0"/></Grid>
+        <Grid Grid.Row="1" Margin="0,0,0,8"><Grid.ColumnDefinitions><ColumnDefinition Width="310"/><ColumnDefinition Width="125"/><ColumnDefinition Width="145"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBox x:Name="SearchBox" Grid.Column="0" ToolTip="Search ID, type or URL (Ctrl+F)" TextChanged="Filter_Changed"/><ComboBox x:Name="TypeFilter" Grid.Column="1" Margin="5,0" SelectionChanged="Filter_Changed"><ComboBoxItem Content="All types" IsSelected="True"/><ComboBoxItem Content="Images"/><ComboBoxItem Content="Textures"/><ComboBoxItem Content="Meshes"/><ComboBoxItem Content="Models"/><ComboBoxItem Content="Sounds"/><ComboBoxItem Content="Fonts"/><ComboBoxItem Content="Video"/><ComboBoxItem Content="Other"/></ComboBox><ComboBox x:Name="CategoryFilter" Grid.Column="2" Margin="5,0" SelectionChanged="Filter_Changed"><ComboBoxItem Content="All categories" IsSelected="True"/><ComboBoxItem Content="Roblox cache"/><ComboBoxItem Content="RBXCACHE library"/></ComboBox></Grid>
+        <Grid Grid.Row="2"><Grid.ColumnDefinitions><ColumnDefinition Width="2.1*"/><ColumnDefinition Width="1.15*"/></Grid.ColumnDefinitions>
+          <DataGrid x:Name="CacheGrid" Grid.Column="0" SelectionChanged="CacheSelection_Changed" MouseDoubleClick="OpenSelected_Click" AlternationCount="2">
+            <DataGrid.Columns><DataGridTextColumn Header="Type" Binding="{Binding Type}" Width="90"/><DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="105"/><DataGridTextColumn Header="Size" Binding="{Binding SizeText}" Width="85"/><DataGridTextColumn Header="Hits" Binding="{Binding HitsText}" Width="65"/><DataGridTextColumn Header="Last used" Binding="{Binding LastUsedText}" Width="145"/><DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="*"/></DataGrid.Columns>
+          </DataGrid>
+          <Border Grid.Column="1" Background="#100A18" BorderBrush="#38264C" BorderThickness="1" Padding="18" Margin="8,0,0,0"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel><TextBlock x:Name="DetailTitle" Text="Nothing selected" FontSize="18" HorizontalAlignment="Center" Margin="0,15,0,6"/><TextBlock x:Name="DetailHint" Text="Select an entry to see its details and preview." Foreground="#A99AB9" TextWrapping="Wrap" HorizontalAlignment="Center" Margin="0,0,0,15"/><Border x:Name="PreviewBorder" Background="#171020" CornerRadius="8" Padding="6" Visibility="Collapsed"><Image x:Name="PreviewImage" Height="190" Stretch="Uniform"/></Border><TextBlock x:Name="DetailInfo" Foreground="#C9BED6" TextWrapping="Wrap"/><WrapPanel Margin="0,12,0,0"><Button Content="Export copy..." Click="ExportSelected_Click"/><Button Content="Open" Click="OpenSelected_Click"/><Button Content="Copy ID" Click="CopyId_Click"/></WrapPanel></StackPanel></ScrollViewer></Border>
+        </Grid>
+        <Border Grid.Row="3" Background="#100A18" BorderBrush="#38264C" BorderThickness="1,1,1,0" Padding="7,5" Margin="0,7,0,0"><DockPanel><TextBlock x:Name="StatusText" Text="Ready • Local read-only cache explorer" Foreground="#A99AB9" FontSize="10"/><TextBlock DockPanel.Dock="Right" Text="RBXCACHE 2.0 • LOCAL MODE" Foreground="#776789" FontSize="10"/></DockPanel></Border>
       </Grid>
-      <TextBlock Grid.Row="2" x:Name="StatusText" Text="Ready • Settings are stored locally"
-                 Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,15,0,0"/>
     </Grid>
-  </Grid>
+  </DockPanel>
 </Window>
