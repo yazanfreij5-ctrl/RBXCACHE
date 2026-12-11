@@ -1,0 +1,38 @@
+RBXCACHE — BUILD A REAL WINDOWS EXE USING GITHUB (NO LOCAL ADMIN OR SDK)
+
+WHAT THIS DOES
+GitHub's Windows runner compiles the WPF project in the cloud and creates a
+self-contained Windows x64 publish folder containing RBXCache.exe. You do not
+need .NET SDK or administrator rights on your own PC to build it.
+
+1. Open https://github.com and sign in.
+2. Click the + button (top-right) > New repository.
+3. Name it RBXCACHE. Choose Private if you want the source private.
+4. Create repository.
+5. In the new repository, choose Add file > Upload files.
+6. Extract this ZIP on your PC. Upload the project files and folders from
+   inside RBXCACHE-GitHub-Build. Include the .github folder and its workflow.
+   If the browser hides .github, use GitHub's Add file > Create new file and
+   create this path exactly:
+       .github/workflows/build-windows.yml
+   Then paste the contents of the matching file from this package.
+7. Commit the uploaded files to the main branch.
+8. Open the Actions tab in the repository.
+9. Select "Build RBXCACHE for Windows" on the left.
+10. Click "Run workflow" if it has not started automatically.
+11. Wait for the green successful run. Open the run and scroll to Artifacts.
+12. Download RBXCACHE-Windows-x64. Extract it. Run RBXCache.exe.
+
+PINNING
+After RBXCache.exe runs, right-click it (or its running taskbar icon) and choose
+Pin to taskbar, if Windows offers that option. The app is portable; no installer
+or admin rights are intended.
+
+IMPORTANT
+- This package builds the current starter app. It is a real WPF desktop app,
+  but texture/skies currently organize files locally and do not apply assets
+  into Roblox. FFlags are stored in the app's own local JSON file; this build
+  does not inject flags into Roblox or bypass Roblox restrictions.
+- Windows may show SmartScreen for an unsigned app. Only run the artifact you
+  built from your own repository and inspect the source if unsure.
+- Keep the repository private if you do not want to publish your source code.
