@@ -1,0 +1,33 @@
+
+name: Build RBXCACHE for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build RBXCACHE
+        run: dotnet publish RBXCache.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+
+      - name: Upload Windows app
+        uses: actions/upload-artifact@v4
+        with:
+          name: RBXCACHE-Windows-x64
+          path: bin/Release/net8.0-windows/win-x64/publish/
+          if-no-files-found: error
