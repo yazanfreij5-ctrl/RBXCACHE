@@ -1,41 +1,24 @@
-# RBXCACHE v0.1.0
+# RBXCACHE v0.2.0
 
-A Windows desktop starter app built with C# / WPF (.NET 8).
+A Windows WPF utility for managing supported local Roblox Player settings and organizing creator asset libraries.
 
-## Included
-- Dark black/purple desktop UI
-- Manual FFlags list with per-flag ON/OFF controls
-- Add and delete flags
-- Automatic local JSON save
-- JSON import/export
-- Timestamped backups and reset
-- Local Texture Packs and Custom Skies libraries
-- Built-in guide and settings page
+## Features
+- Dark black/purple Windows desktop UI
+- FFlags list with per-flag ON/OFF, JSON import/export and backups
+- Apply only Roblox-published allowlisted Player flags to `ClientAppSettings.json`
+- Detect the standard local Roblox Player installation
+- Back up an existing Player settings file before writing
+- Import and organize complete texture/sky asset folders locally
+- Organize assets for use in your own Roblox Studio projects
 
-## Important scope note
-This starter app stores FFlags in its own local configuration at:
-`%LOCALAPPDATA%\RBXCache\flags.json`
+## Important compatibility and policy notes
+Roblox Player only recognizes locally configured FastFlags on Roblox's allowlist. RBXCACHE intentionally refuses to write non-allowlisted flags. Roblox may change the allowlist at any time; verify it against the official announcement before relying on a setting.
 
-It does **not** inject flags, modify Roblox installation files, or guarantee Roblox will accept any flag. Roblox may ignore unsupported or restricted flags. Texture packs and skies are currently organized in local libraries; automatic application to Roblox is not implemented.
+Roblox's third-party program rules prohibit changing Roblox Player files or replacing in-app textures, sounds, fonts, cursors, themes, or other client content. Therefore RBXCACHE does not install custom textures or skies into the live Roblox Player. The asset library is for organizing your own assets and importing them into experiences you create in Roblox Studio using supported Studio workflows.
 
-## Build on Windows
-1. Install the .NET 8 SDK from Microsoft.
-2. Extract this folder.
-3. Open PowerShell in this folder.
-4. Run:
+Official references:
+- https://devforum.roblox.com/t/allowlist-for-local-client-configuration-via-fast-flags/3966569
+- https://en.help.roblox.com/hc/en-us/articles/56300668614548-Third-Party-Programs-and-Your-Roblox-Account
 
-```powershell
-dotnet build -c Release
-dotnet run
-```
-
-To publish a self-contained Windows x64 app:
-
-```powershell
-dotnet publish -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true
-```
-
-The executable will be in:
-`bin\Release\net8.0-windows\win-x64\publish\RBXCache.exe`
-
-You can right-click the EXE and choose **Pin to taskbar**.
+## Build
+Use .NET 8 SDK on Windows with WPF support, or the included GitHub Actions workflow to build a self-contained Windows x64 executable.

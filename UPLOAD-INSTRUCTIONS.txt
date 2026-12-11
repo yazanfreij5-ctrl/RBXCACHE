@@ -1,0 +1,23 @@
+RBXCACHE v0.2.0 UPDATE
+
+Upload these five project files to the ROOT of your existing GitHub repository, replacing files with the same names:
+- MainWindow.xaml.cs
+- MainWindow.xaml
+- RBXCache.csproj
+- README.md
+- rbxcache.ico
+
+Do not upload this ZIP itself. Do not delete App.xaml, App.xaml.cs, Models.cs, LICENSE, or the existing .github/workflows/build-windows.yml.
+
+On GitHub: Code > Add file > Upload files. Select the five files above, drop them into the upload page, and Commit changes directly to main. The existing workflow will automatically run and create a new Windows artifact.
+
+After the build succeeds: download the new artifact RBXCACHE-Windows-x64, extract it, and run RBXCache.exe.
+
+Roblox integration included in this update:
+- Detect standard Roblox Player install under %LOCALAPPDATA%\Roblox\Versions.
+- Write only the FastFlags in Roblox's published allowlist to ClientAppSettings.json.
+- Back up an existing ClientAppSettings.json before changing it.
+- Requires Roblox Player to be closed when applying.
+- Organize full texture/sky folders locally and show a thumbnail preview where possible.
+
+It intentionally does not replace Roblox Player files or inject custom textures/skies into live games. Roblox's third-party program policy prohibits those modifications. The asset libraries are intended for your own Roblox Studio creator workflows.

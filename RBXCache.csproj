@@ -6,6 +6,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>RBXCache</AssemblyName>
+    <Version>0.2.0</Version>
+    <Product>RBXCACHE</Product>
+    <Description>Roblox settings manager and creator asset organizer</Description>
     <ApplicationIcon>rbxcache.ico</ApplicationIcon>
     <RootNamespace>RBXCache</RootNamespace>
   </PropertyGroup>

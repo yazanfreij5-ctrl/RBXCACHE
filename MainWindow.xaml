@@ -16,7 +16,7 @@
           <TextBlock Text="ROBLOX CUSTOMIZATION TOOL" FontSize="9" Foreground="{StaticResource MutedBrush}" Margin="1,4,0,0"/>
         </StackPanel>
         <StackPanel DockPanel.Dock="Bottom" Margin="4,18,4,4">
-          <TextBlock Text="LOCAL MODE  •  V0.1.0" Foreground="{StaticResource MutedBrush}" FontSize="10"/>
+          <TextBlock Text="LOCAL MODE  •  V0.2.0" Foreground="{StaticResource MutedBrush}" FontSize="10"/>
         </StackPanel>
         <StackPanel>
           <Button Content="⌂   Overview" Click="Overview_Click" HorizontalContentAlignment="Left"/>
